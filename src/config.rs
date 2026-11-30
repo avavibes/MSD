@@ -1,8 +1,8 @@
 //Enable the tmf8821 sensor.
-pub const ENABLE_TMF8821: bool = false;
+pub const ENABLE_TMF8821: bool = true;
 
 // Enables the I2S audio module.
-pub const ENABLE_I2S: bool = false;
+pub const ENABLE_I2S: bool = true;
 
 // Enable the HCSR04 Distance sensor.
 pub const ENABLE_HCSR04: bool = false;
@@ -10,7 +10,7 @@ pub const ENABLE_HCSR04: bool = false;
 pub const ENABLE_USB_LOGGING: bool = true;
 
 // Enables a test of the fixed point trig functions.
-pub const ENABLE_TEST_FPSIN: bool = true;
+pub const ENABLE_TEST_FPSIN: bool = false;
 
 // Enables a sequence of looping through the
 // different SPAD maps.
@@ -32,9 +32,9 @@ pub const ENABLE_TEMP_SENSOR_HCSR04: bool = true;
 
 // Enables a 3 second wait on startup to allow
 // usb serial to connect before running further.
-pub const ENABLE_START_WAIT: bool = true;
+pub const ENABLE_START_WAIT: bool = false;
 
-pub const USB_LOG_SIZE: usize = 1024;
+pub const USB_LOG_SIZE: usize = 2048;
 
 pub const I2C0_FREQ: u32 = 400000;
 pub const I2C1_FREQ: u32 = 400000;

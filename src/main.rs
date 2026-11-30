@@ -40,6 +40,9 @@ use static_cell::StaticCell;
 type I2cBus = Mutex<NoopRawMutex, I2c<'static, I2C0, Async>>;
 
 static SHARED_TEMP: AtomicI32 = AtomicI32::new(0);
+static SHARED_HIGH_DETECT: AtomicI32 = AtomicI32::new(8000);
+static SHARED_LOW_DETECT: AtomicI32 = AtomicI32::new(8000);
+
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
     loop {
@@ -188,6 +191,9 @@ async fn main(spawner: Spawner) {
         let Pio {
             mut common, sm0, ..
         } = Pio::new(p.PIO0, Irqs);
+        // clk gpio16
+        // ws gpio 17
+        // sd = 18
         let fade_input = Input::new(p.PIN_10, Pull::Up);
         let bit_clock_pin = p.PIN_18;
         let left_right_clock_pin = p.PIN_19;
@@ -225,7 +231,7 @@ async fn main(spawner: Spawner) {
         spawner.spawn(led_flash(led).unwrap());
     }
     // let temp_channel = Channel
-    let mut p26 = Channel::new_pin(p.PIN_26, Pull::None);
+    // let mut p26 = Channel::new_pin(p.PIN_26, Pull::None);
     let mut p27 = Channel::new_pin(p.PIN_27, Pull::None);
     let mut p28 = Channel::new_pin(p.PIN_28, Pull::None);
 
@@ -333,29 +339,68 @@ async fn hcsr04_task(trigger_pin: Output<'static>, echo_pin: Input<'static>) {
 async fn i2s_task_a(mut i2s: PioI2sOut<'static, PIO0, 0>, fade: Input<'static>) {
     i2s.start();
 
-    const BUFFER_SIZE: usize = 960;
+    const BUFFER_SIZE: usize = 200;
     static DMA_BUFFER: StaticCell<[u32; BUFFER_SIZE * 2]> = StaticCell::new();
     let dma_buffer = DMA_BUFFER.init_with(|| [0u32; BUFFER_SIZE * 2]);
     let (mut back_buffer, mut front_buffer) = dma_buffer.split_at_mut(BUFFER_SIZE);
 
     let mut fade_value: i32 = 0;
-    let mut phase: i32 = 0;
+    let mut phase_high: i32 = 0;
+
+    let mut phase_low: i32 = 0;
     loop {
+        
         // trigger transfer of front buffer data to the pio fifo
         // but don't await the returned future, yet
         let dma_future = i2s.write(front_buffer);
-
+        let fade_target_high;
+        let fade_target_low;
         // fade in audio when GPIO 0 pin is shorted to GND
-        let fade_target = if fade.is_low() { i32::MAX } else { 0 };
-
+        // let fade_target = if fade.is_low() { i32::MAX } else { 0 };
+        let main_val = SHARED_HIGH_DETECT.load(Ordering::Relaxed);
+        let low_val = SHARED_LOW_DETECT.load(Ordering::Relaxed);
+        
+        if main_val < 3000{
+            
+            let a = i32::MAX as f64;
+            // fade_target = (((5000-main_val) as f64/5000.0)*a) as i32;
+            fade_target_high = (FixedPoint::from(((3000.0-(main_val as f64)))/(3000.0))).raw();
+            // fade_target = i32::MAX;
+        }
+        else{
+            fade_target_high = 0;
+        }
+        if low_val < 3000{
+            
+            let a = i32::MAX as f64;
+            // fade_target = (((5000-main_val) as f64/5000.0)*a) as i32;
+            fade_target_low = (FixedPoint::from(((3000.0-(low_val as f64)))/(3000.0))).raw();
+            // fade_target = i32::MAX;
+        }
+        else{
+            fade_target_low = 0;
+        }
+        // fade_target = FixedPoint::from(value)
         // fill back buffer with fresh audio samples before awaiting the dma future
+        
         for s in back_buffer.iter_mut() {
+            // fpsin()
+            
             // exponential approach of fade_value => fade_target
-            fade_value += (fade_target - fade_value) >> 14;
+            fade_value += (fade_target_high - fade_value);
             // generate triangle wave with amplitude and frequency based on fade value
-            phase = (phase + (fade_value >> 22)) & 0xffff;
-            let triangle_sample = (phase as i16 as i32).abs() - 16384;
-            let sample = (triangle_sample * (fade_value >> 15)) >> 16;
+            // was 22
+
+            phase_high = (phase_high + 5)%360;
+            phase_low = (phase_low + 3)%360;
+            let sin_sample_high = (fpsin(FixedPoint::from(phase_high))*FixedPoint::raw_from(fade_target_high)).raw().abs();
+            let sin_sample_low = (fpsin(FixedPoint::from(phase_low))*FixedPoint::raw_from(fade_target_low)).raw().abs();
+            // let sin_sample()
+            // log::info!("{sin_sample}");
+            // let triangle_sample = (phase as i16 as i32).abs() - 16384;
+            // FixedPoint::from(sin_sample)
+            let sample = 0;
+            let sample = ((sin_sample_high >> 2) + (sin_sample_low>>2));
             // duplicate mono sample into lower and upper half of dma word
             *s = (sample as u16 as u32) * 0x10001;
         }
@@ -466,7 +511,7 @@ async fn i2c_task_a(i2c_bus: &'static I2cBus, pin: Output<'static>) {
     let floor_da = DetectionArea {
         area: Area3D {
             range_x: (-230, 230),
-            range_y: (100, 300),
+            range_y: (100, 400),
             range_z: (-100, 2000),
         },
         sensor: [Some(SensorType::TMF8821), None, None, None, None, None],
@@ -476,8 +521,8 @@ async fn i2c_task_a(i2c_bus: &'static I2cBus, pin: Output<'static>) {
     let main_da = DetectionArea {
         area: Area3D {
             range_x: (-230, 230),
-            range_y: (300, 1600),
-            range_z: (-100, 2000),
+            range_y: (400, 1600),
+            range_z: (-100, 4000),
         },
         sensor: [Some(SensorType::TMF8821), None, None, None, None, None],
         group: 0,
@@ -522,8 +567,13 @@ async fn i2c_task_a(i2c_bus: &'static I2cBus, pin: Output<'static>) {
                 // //     // Timer::after_millis(1).await;
                 // //     // s.print().await;
                 // //     Timer::after_millis(1).await;
-                let _ = floor_da.severity_from_points(&[Some(*s)]);
-                // log::info!("{dets:?}");
+                let dets = floor_da.severity_from_points(&[Some(*s)]);
+                if let Some(d) = dets{
+                    log::info!("{d:?}")
+                }
+                else{
+                    log::info!("None");
+                }
                 // //     // panic_wait("msg").await;
             }
             log::info!("\nMain");
@@ -532,12 +582,33 @@ async fn i2c_task_a(i2c_bus: &'static I2cBus, pin: Output<'static>) {
                 // //     // Timer::after_millis(1).await;
                 // //     // s.print().await;
                 // //     Timer::after_millis(1).await;
-                let _ = main_da.severity_from_points(&[Some(*s)]);
+                let dets = main_da.severity_from_points(&[Some(*s)]);
+                if let Some(d) = dets{
+                    log::info!("{d:?}");
+                }
+                else{
+                    log::info!("None");
+                }
                 // log::info!("{dets:?}");
                 // //     // panic_wait("msg").await;
             }
 
-            // let dets = da.severity_from_points(&points);
+            let dets = floor_da.severity_from_points(&points);
+            if let Some(s) = dets{
+                SHARED_LOW_DETECT.store(s.range, Ordering::Relaxed);
+            }
+            else{
+                SHARED_LOW_DETECT.store(10000, Ordering::Relaxed);
+            }
+            let dets = main_da.severity_from_points(&points);
+            if let Some(s) = dets{
+                SHARED_HIGH_DETECT.store(s.range, Ordering::Relaxed);
+                
+            }
+            else{
+
+                SHARED_HIGH_DETECT.store(10000, Ordering::Relaxed);
+            }
             // log::info!("");
             // // log::info!("{points:?}");
             // log::info!("{dets:?}");
@@ -551,7 +622,7 @@ async fn i2c_task_a(i2c_bus: &'static I2cBus, pin: Output<'static>) {
             Timer::after_millis(1000).await;
         }
 
-        Timer::after_millis(250).await;
+        Timer::after_millis(1).await;
         // panic_wait("exited").await;
     }
 }

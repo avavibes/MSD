@@ -18,7 +18,7 @@ impl DetectionArea {
             if p.is_confirmed || (self.use_assumed) {
                 let det = self.area.contains_point(p);
                 if let Some(d) = det {
-                    log::info!("x{}, y{}, z{}", p.x, p.y, p.z);
+                    // log::info!("x{}, y{}, z{}", p.x, p.y, p.z);
                     if let Some(md) = max_detection {
                         if d.0 < md.0 {
                             max_detection = Some(d);
