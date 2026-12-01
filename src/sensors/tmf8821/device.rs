@@ -549,9 +549,8 @@ where
             if status == TMF882X_CMD_STAT_ACCEPTED {
                 if allow_accept {
                     return Ok(());
-                } else {
-                    continue;
                 }
+                continue;
             } else if ignore.contains(&status) {
                 return Ok(());
             }
@@ -603,7 +602,7 @@ where
             } else if status[1] == TMF882X_CMD_STAT_OK {
                 return Ok(());
             } else {
-                log::info!("Status: {:?}", status);
+                log::info!("Status: {status:?}");
             }
         }
         for i in 0..255 {

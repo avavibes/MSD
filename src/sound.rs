@@ -5,6 +5,7 @@ pub struct AudioWave {
     phase: FixedPoint,
 }
 impl AudioWave {
+    #[must_use]
     pub fn new(freq: u32) -> Self {
         Self {
             frequency: freq,

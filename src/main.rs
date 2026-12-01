@@ -330,10 +330,10 @@ async fn hcsr04_task(trigger_pin: Output<'static>, echo_pin: Input<'static>) {
         let distance = sensor.measure(temperature).await;
         match distance {
             Ok(distance) => {
-                log::info!("HCSR04_distane: {} cm", distance);
+                log::info!("HCSR04_distane: {distance} cm");
             }
             Err(e) => {
-                log::info!("HCSR04 ERROR: {:?}", e);
+                log::info!("HCSR04 ERROR: {e:?}");
             }
         }
         Timer::after(Duration::from_millis(10)).await;
@@ -344,16 +344,11 @@ async fn hcsr04_task(trigger_pin: Output<'static>, echo_pin: Input<'static>) {
 async fn i2s_task_a(mut i2s: PioI2sOut<'static, PIO0, 0>) {
     i2s.start();
 
-    // const BUFFER_SIZE: usize = AUDIO_BUFFER_SIZE;
     static DMA_BUFFER: StaticCell<[u32; AUDIO_BUFFER_SIZE * 2]> = StaticCell::new();
     let dma_buffer = DMA_BUFFER.init_with(|| [0u32; AUDIO_BUFFER_SIZE * 2]);
     let (mut back_buffer, mut front_buffer) = dma_buffer.split_at_mut(AUDIO_BUFFER_SIZE);
     let mut wave_main = AudioWave::new(1200);
     let mut wave_floor = AudioWave::new(800);
-    // let mut fade_value: i32 = 0;
-    // let mut phase_high: FixedPoint = FixedPoint::from(0);
-
-    // let mut phase_low: FixedPoint = FixedPoint::from(0);
     loop {
         // trigger transfer of front buffer data to the pio fifo
         // but don't await the returned future, yet
@@ -557,7 +552,7 @@ async fn i2c_task_a(i2c_bus: &'static I2cBus, pin: Output<'static>) {
             let mut points = [const { None }; 36];
             for i in 0..18 {
                 if let Some(d) = datas[i] {
-                    points[i] = Some(d.to_point(&sens))
+                    points[i] = Some(d.to_point(&sens));
                 }
             }
             {
@@ -567,9 +562,9 @@ async fn i2c_task_a(i2c_bus: &'static I2cBus, pin: Output<'static>) {
                     RefCell<[Option<Point3D>; 64]>,
                 > = SHARED_POINTS.lock().await;
                 let mut b = val.borrow_mut();
-                for i in 0..36 {
-                    if let Some(p) = points[i] {
-                        *b.each_mut()[i] = Some(p);
+                for (i, point) in points.iter().enumerate() {
+                    if let Some(p) = point {
+                        *b.each_mut()[i] = Some(*p);
                     } else {
                         *b.each_mut()[i] = None;
                     }
@@ -619,14 +614,6 @@ async fn i2c_task_a(i2c_bus: &'static I2cBus, pin: Output<'static>) {
             } else {
                 SHARED_HIGH_DETECT.store(10000, Ordering::Relaxed);
             }
-            // log::info!("");
-            // // log::info!("{points:?}");
-            // log::info!("{dets:?}");
-            // if dets.unwrap_or((5000, 5000)).0 < 2000{
-            //     log::info!("ALERT");
-            // }
-            // log::info!("{res}");
-            // panic_wait("msg").await;
         } else {
             log::info!("Failed to get sensor measurement!!!");
             Timer::after_millis(1000).await;
