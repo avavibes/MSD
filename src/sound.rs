@@ -14,7 +14,7 @@ impl AudioWave {
     pub fn tick(&mut self) -> FixedPoint {
         let sin_frequency_samples_per_cycle: u32 = I2S_SAMPLE_RATE / self.frequency;
         let add_amt_low = FixedPoint::from(360) / sin_frequency_samples_per_cycle as i32;
-        self.phase = self.phase + add_amt_low;
+        self.phase = (self.phase + add_amt_low) % FixedPoint::from(360);
         self.sample()
     }
     pub fn sample(&self) -> FixedPoint {

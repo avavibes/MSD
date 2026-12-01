@@ -24,11 +24,11 @@ use bat_device::sensors::tmf8821::device::TMF8821;
 use bat_device::sound::AudioWave;
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
 use embassy_executor::Spawner;
-use embassy_rp::adc::{Adc, Channel, Config as AdcConfig};
+use embassy_rp::adc::{Adc, Channel};
 use embassy_rp::config::Config;
 use embassy_rp::gpio::{Input, Level, Output, Pull};
 use embassy_rp::i2c::{self, Async, I2c};
-use embassy_rp::peripherals::{ADC_TEMP_SENSOR, DMA_CH0, I2C0, PIO0, USB};
+use embassy_rp::peripherals::{DMA_CH0, I2C0, PIO0, USB};
 use embassy_rp::pio::{self, Pio};
 use embassy_rp::pio_programs::i2s::{PioI2sOut, PioI2sOutProgram};
 use embassy_rp::{adc, bind_interrupts, dma, usb};
@@ -302,9 +302,7 @@ fn convert_to_celsius(raw_temp: u16) -> FixedPoint {
     } else {
         FixedPoint::from(1)
     };
-    return temp * sign;
-    // let rounded_temp_x10: i16 = ((temp * 10.0) + 0.5 * sign) as i16;
-    // (rounded_temp_x10 as f32) / 10.0
+    temp * sign
 }
 #[embassy_executor::task]
 async fn hcsr04_task(trigger_pin: Output<'static>, echo_pin: Input<'static>) {
@@ -341,7 +339,7 @@ async fn hcsr04_task(trigger_pin: Output<'static>, echo_pin: Input<'static>) {
         Timer::after(Duration::from_millis(10)).await;
     }
 }
-
+// #[embassy_executor::task]
 #[embassy_executor::task]
 async fn i2s_task_a(mut i2s: PioI2sOut<'static, PIO0, 0>) {
     i2s.start();
@@ -360,86 +358,50 @@ async fn i2s_task_a(mut i2s: PioI2sOut<'static, PIO0, 0>) {
         // trigger transfer of front buffer data to the pio fifo
         // but don't await the returned future, yet
         let dma_future = i2s.write(front_buffer);
-        let gain_high;
-        let gain_low;
-        // fade in audio when GPIO 0 pin is shorted to GND
-        // let fade_target = if fade.is_low() { i32::MAX } else { 0 };
+
         let main_val = SHARED_HIGH_DETECT.load(Ordering::Relaxed);
         let low_val = SHARED_LOW_DETECT.load(Ordering::Relaxed);
         let audio_gain = FixedPoint::from(AUDIO_VOLUME as i32);
 
         static MAIN_LOW_BOUND: i32 = 100;
         static MAIN_HIGH_BOUND: i32 = 1000;
-        if main_val < MAIN_HIGH_BOUND {
-            // let a = i32::MAX as f64;
-            // fade_target = (((5000-main_val) as f64/5000.0)*a) as i32;
-            gain_high = (FixedPoint::from(MAIN_HIGH_BOUND - main_val)
-                / (MAIN_HIGH_BOUND - MAIN_LOW_BOUND))
+        let gain_high = if main_val < MAIN_HIGH_BOUND {
+            (FixedPoint::from(MAIN_HIGH_BOUND - main_val) / (MAIN_HIGH_BOUND - MAIN_LOW_BOUND))
                 .min(FixedPoint::from(1))
-                .max(FixedPoint::from(0));
-            // fade_target = i32::MAX;
+                .max(FixedPoint::from(0))
         } else {
-            gain_high = FixedPoint::from(0);
-        }
+            FixedPoint::from(0)
+        };
         static FLOOR_LOW_BOUND: i32 = 100;
         static FLOOR_HIGH_BOUND: i32 = 1000;
-        if low_val < FLOOR_HIGH_BOUND {
-            // let a = i32::MAX as f64;
-            // fade_target = (((5000-main_val) as f64/5000.0)*a) as i32;
-            // log::info!("AAA ({FLOOR_HIGH_BOUND}- {low_val}) = ({}), / {FLOOR_HIGH_BOUND}", f64::from(FixedPoint::from(FLOOR_HIGH_BOUND-low_val)/3000));
-            gain_low = (FixedPoint::from(FLOOR_HIGH_BOUND - low_val)
-                / (FLOOR_HIGH_BOUND - FLOOR_LOW_BOUND))
+        let gain_low = if low_val < FLOOR_HIGH_BOUND {
+            (FixedPoint::from(FLOOR_HIGH_BOUND - low_val) / (FLOOR_HIGH_BOUND - FLOOR_LOW_BOUND))
                 .min(FixedPoint::from(1))
-                .max(FixedPoint::from(0));
+                .max(FixedPoint::from(0))
 
             // fade_target = i32::MAX;
         } else {
-            gain_low = FixedPoint::from(0);
-        }
-        log::info!(
-            "Gain low/high: {}/{}",
-            f64::from(gain_low),
-            f64::from(gain_high)
-        );
-        // fade_target = FixedPoint::from(value)
+            FixedPoint::from(0)
+        };
+        // log::info!(
+        //     "Gain low/high: {}/{}",
+        //     f64::from(gain_low),
+        //     f64::from(gain_high)
+        // );
+
         // fill back buffer with fresh audio samples before awaiting the dma future
 
-        // static SIN_FREQUENCY_HIGH: u32 = 1200;
-        // static SIN_FREQUENCY_HIGH_SAMPLES_PER_CYCLE: u32 = I2S_SAMPLE_RATE / SIN_FREQUENCY_HIGH;
-        // let add_amt_low = FixedPoint::from(360) / SIN_FREQUENCY_HIGH_SAMPLES_PER_CYCLE as i32;
-        // static SIN_FREQUENCY_LOW: u32 = 800;
-        // static SIN_FREQUENCY_LOW_SAMPLES_PER_CYCLE: u32 = I2S_SAMPLE_RATE / SIN_FREQUENCY_LOW;
-        // let add_amt_low = FixedPoint::from(360) / SIN_FREQUENCY_LOW_SAMPLES_PER_CYCLE as i32;
-
-        // log::info!("Add amount low: {}", f64::from(ADD_AMOUNT_LOW));
-        // log::info!("Add amount high: {}", f64::from(ADD_AMOUNT_HIGH));
-        // static SIN_TICS_2 =
-        // log::info!("{main_val}");
         for s in back_buffer.iter_mut() {
-            // fpsin()
-
-            // exponential approach of fade_value => fade_target
-            // fade_value += (fade_target_high - ADD_AMOUNT_LOW);
-            // generate triangle wave with amplitude and frequency based on fade value
-            // was 22
-            // phase_high = (phase_high + add_amt_low) % FixedPoint::from(360);
-            // phase_low = (phase_low + add_amt_high) % FixedPoint::from(360);
             let sin_sample_high = (wave_main.tick() * gain_high * audio_gain).as_raw_audio();
             let sin_sample_low = (wave_floor.tick() * gain_low * audio_gain).as_raw_audio();
-            // log::info!("{} {} {}", fade_target_high, f64::from(phase_high), sin_sample_high);
-            // Timer::after_millis(1).await;
-            // let sin_sample()
-            // log::info!("{sin_sample}");
-            // let triangle_sample = (phase as i16 as i32).abs() - 16384;
-            // FixedPoint::from(sin_sample)
-            // let sample: u16 = 0;
-            let sample = (sin_sample_high) + (sin_sample_low);
+            let sample = (sin_sample_high >> 4) + (sin_sample_low >> 4);
             // duplicate mono sample into lower and upper half of dma word
             *s = (sample as u32) * 0x10001;
         }
 
         // now await the dma future. once the dma finishes, the next buffer needs to be queued
-        // within DMA_DEPTH / SAMPLE_RATE = 8 / 48000 seconds = 166us
+        // AUDIO_BUFFER_SIZE=1024/I2S_SAMPLE_RATE=96000 = ~10.67ms
+        //
         dma_future.await;
         mem::swap(&mut back_buffer, &mut front_buffer);
     }

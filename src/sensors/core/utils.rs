@@ -204,7 +204,7 @@ pub fn fpsin(num: FixedPoint) -> FixedPoint {
     let x2 = FixedPoint::from(1);
     let x = FixedPoint::raw_from(num.raw() % FixedPoint::from(1).raw());
     let y = (y1 * (x2 - x) + y2 * (x - x1)) / (x2 - x1);
-    return y * sign;
+    y * sign
     // if num % (1 << DEGREE_SHIFT) == 0 {
     //     log::info!("Returning early because {}%{}==0", num, (1<<DEGREE_SHIFT));
     //     return y1 * sign;

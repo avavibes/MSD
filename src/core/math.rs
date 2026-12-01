@@ -132,7 +132,7 @@ impl Ord for FixedPoint {
 }
 impl PartialOrd for FixedPoint {
     fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
-        self.num.partial_cmp(&other.num)
+        Some(self.cmp(other))
     }
 }
 impl Div for FixedPoint {

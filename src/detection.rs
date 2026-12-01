@@ -1,5 +1,7 @@
 use crate::sensors::core::{SensorType, utils::Point3D};
 
+// pub struct
+
 pub struct DetectionArea {
     pub area: Area3D,
     pub sensor: [Option<SensorType>; 6],
