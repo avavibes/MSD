@@ -1,15 +1,24 @@
 use core::ops::{Add, Div, Mul, Rem, Sub};
 pub const DEGREE_SHIFT: i32 = 16;
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FixedPoint {
     pub num: i32,
 }
+
 impl FixedPoint {
     pub fn raw(&self) -> i32 {
         self.num
     }
     pub fn raw_from(num: i32) -> FixedPoint {
         FixedPoint { num }
+    }
+    pub fn as_raw_audio(&self) -> u16 {
+        let a = self.num.abs();
+        if a >= FixedPoint::from(1).num {
+            u16::MAX
+        } else {
+            a as u16
+        }
     }
     // pub fn sin(&self) -> FixedPoint{
 
@@ -111,9 +120,14 @@ impl Rem<i32> for FixedPoint {
         }
     }
 }
-impl PartialEq for FixedPoint {
-    fn eq(&self, other: &Self) -> bool {
-        self.num == other.num
+// impl PartialEq for FixedPoint {
+//     fn eq(&self, other: &Self) -> bool {
+//         self.num == other.num
+//     }
+// }
+impl Ord for FixedPoint {
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        self.num.cmp(&other.num)
     }
 }
 impl PartialOrd for FixedPoint {

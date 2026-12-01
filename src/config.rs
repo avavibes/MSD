@@ -4,6 +4,9 @@ pub const ENABLE_TMF8821: bool = true;
 // Enables the I2S audio module.
 pub const ENABLE_I2S: bool = true;
 
+// absolute audio volume between u16::max and 0
+pub const AUDIO_VOLUME: u16 = 0;
+
 // Enable the HCSR04 Distance sensor.
 pub const ENABLE_HCSR04: bool = false;
 // Enables the usb logging task.
@@ -34,9 +37,7 @@ pub const ENABLE_TEMP_SENSOR_HCSR04: bool = true;
 // usb serial to connect before running further.
 pub const ENABLE_START_WAIT: bool = true;
 
-pub const AUDIO_BUFFER_SIZE: usize = 2048;
-
-pub const USB_LOG_SIZE: usize = 2048;
+pub const USB_LOG_SIZE: usize = 256;
 
 pub const I2C0_FREQ: u32 = 400000;
 pub const I2C1_FREQ: u32 = 400000;
@@ -51,3 +52,6 @@ pub const I2C1_FREQ: u32 = 400000;
 
 // device height above the ground in mm
 pub const DEVICE_HEIGHT: i32 = 800;
+
+pub const AUDIO_BUFFER_SIZE: usize = 2048;
+pub const I2S_SAMPLE_RATE: u32 = 96000;

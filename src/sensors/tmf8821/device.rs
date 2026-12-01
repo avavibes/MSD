@@ -474,7 +474,6 @@ where
         const MAX_MEASUREMENT_WAIT: u64 = 1000;
         loop {
             if now.elapsed().as_millis() > MAX_MEASUREMENT_WAIT {
-
                 log::info!("Failed to ack 1");
                 return Err(Error::NoAck);
             }
@@ -497,7 +496,9 @@ where
         match mes {
             Some(s) => Ok(s),
             None => {
-            log::info!("Parse");Err(Error::ParseError)},
+                log::info!("Parse");
+                Err(Error::ParseError)
+            }
         }
     }
     /// Read the specified register

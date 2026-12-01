@@ -3,20 +3,25 @@
 #![no_std]
 #![no_main]
 
+use core::cell::RefCell;
 use core::mem;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicI32, Ordering};
 
 use bat_device::config::{
-    AUDIO_BUFFER_SIZE, ENABLE_HCSR04, ENABLE_I2S, ENABLE_LED_BLINK, ENABLE_START_WAIT, ENABLE_TEMP_SENSOR_HCSR04, ENABLE_TEST_FPSIN, ENABLE_TMF8821, ENABLE_USB_LOGGING, ENABLE_WATCHDOG_PANIC, FIXED_POINT_TEST, I2C0_FREQ, LOOP_SPAD_MAPS, USB_LOG_SIZE,
+    AUDIO_BUFFER_SIZE, AUDIO_VOLUME, ENABLE_HCSR04, ENABLE_I2S, ENABLE_LED_BLINK,
+    ENABLE_START_WAIT, ENABLE_TEMP_SENSOR_HCSR04, ENABLE_TEST_FPSIN, ENABLE_TMF8821,
+    ENABLE_USB_LOGGING, ENABLE_WATCHDOG_PANIC, FIXED_POINT_TEST, I2C0_FREQ, I2S_SAMPLE_RATE,
+    LOOP_SPAD_MAPS, USB_LOG_SIZE,
 };
 use bat_device::core::math::FixedPoint;
 use bat_device::core::utils::panic_wait;
 use bat_device::detection::{Area3D, DetectionArea};
-use bat_device::sensors::core::utils::fpsin;
+use bat_device::sensors::core::utils::{Point3D, fpsin};
 use bat_device::sensors::core::{Sensor, SensorType};
 use bat_device::sensors::tmf8821::config::SPAD;
 use bat_device::sensors::tmf8821::device::TMF8821;
+use bat_device::sound::AudioWave;
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
 use embassy_executor::Spawner;
 use embassy_rp::adc::{Adc, Channel, Config as AdcConfig};
@@ -27,7 +32,7 @@ use embassy_rp::peripherals::{ADC_TEMP_SENSOR, DMA_CH0, I2C0, PIO0, USB};
 use embassy_rp::pio::{self, Pio};
 use embassy_rp::pio_programs::i2s::{PioI2sOut, PioI2sOutProgram};
 use embassy_rp::{adc, bind_interrupts, dma, usb};
-use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+use embassy_sync::blocking_mutex::raw::{NoopRawMutex, ThreadModeRawMutex};
 use embassy_sync::mutex::Mutex;
 use embassy_task_watchdog::embassy_rp::{TaskWatchdog, WatchdogRunner};
 use embassy_task_watchdog::{WatchdogConfig, create_watchdog};
@@ -61,6 +66,8 @@ async fn logger_task(usb: embassy_rp::Peri<'static, embassy_rp::peripherals::USB
 
     embassy_usb_logger::run!(USB_LOG_SIZE, log::LevelFilter::Info, driver);
 }
+static SHARED_POINTS: Mutex<ThreadModeRawMutex, RefCell<[Option<Point3D>; 64]>> =
+    Mutex::new(RefCell::new([None; 64]));
 
 #[embassy_executor::main()]
 async fn main(spawner: Spawner) {
@@ -186,7 +193,7 @@ async fn main(spawner: Spawner) {
         // PIO I2s Audio
         // const SAMPLE_RATE: u32 = 44100;
 
-        const SAMPLE_RATE: u32 =  96000;
+        // const I2S_SAMPLE_RATE: u32 = 96000;
         const BIT_DEPTH: u32 = 16;
         let Pio {
             mut common, sm0, ..
@@ -194,7 +201,7 @@ async fn main(spawner: Spawner) {
         // clk gpio16
         // ws gpio 17
         // sd = 18
-        let fade_input = Input::new(p.PIN_10, Pull::Up);
+        // let fade_input = Input::new(p.PIN_10, Pull::Up);
         let bit_clock_pin = p.PIN_18;
         let left_right_clock_pin = p.PIN_19;
         let data_pin = p.PIN_20;
@@ -208,11 +215,11 @@ async fn main(spawner: Spawner) {
             data_pin,
             bit_clock_pin,
             left_right_clock_pin,
-            SAMPLE_RATE,
+            I2S_SAMPLE_RATE,
             BIT_DEPTH,
             &program,
         );
-        spawner.spawn(i2s_task_a(i2s, fade_input).unwrap());
+        spawner.spawn(i2s_task_a(i2s).unwrap());
     }
 
     if ENABLE_HCSR04 {
@@ -232,8 +239,8 @@ async fn main(spawner: Spawner) {
     }
     // let temp_channel = Channel
     // let mut p26 = Channel::new_pin(p.PIN_26, Pull::None);
-    let mut p27 = Channel::new_pin(p.PIN_27, Pull::None);
-    let mut p28 = Channel::new_pin(p.PIN_28, Pull::None);
+    // let mut p27 = Channel::new_pin(p.PIN_27, Pull::None);
+    // let mut p28 = Channel::new_pin(p.PIN_28, Pull::None);
 
     // loop {
     //     let temp = adc.read(&mut ts).await.unwrap();
@@ -336,72 +343,99 @@ async fn hcsr04_task(trigger_pin: Output<'static>, echo_pin: Input<'static>) {
 }
 
 #[embassy_executor::task]
-async fn i2s_task_a(mut i2s: PioI2sOut<'static, PIO0, 0>, fade: Input<'static>) {
+async fn i2s_task_a(mut i2s: PioI2sOut<'static, PIO0, 0>) {
     i2s.start();
 
     // const BUFFER_SIZE: usize = AUDIO_BUFFER_SIZE;
     static DMA_BUFFER: StaticCell<[u32; AUDIO_BUFFER_SIZE * 2]> = StaticCell::new();
     let dma_buffer = DMA_BUFFER.init_with(|| [0u32; AUDIO_BUFFER_SIZE * 2]);
     let (mut back_buffer, mut front_buffer) = dma_buffer.split_at_mut(AUDIO_BUFFER_SIZE);
+    let mut wave_main = AudioWave::new(1200);
+    let mut wave_floor = AudioWave::new(800);
+    // let mut fade_value: i32 = 0;
+    // let mut phase_high: FixedPoint = FixedPoint::from(0);
 
-    let mut fade_value: i32 = 0;
-    let mut phase_high: i32 = 0;
-
-    let mut phase_low: i32 = 0;
+    // let mut phase_low: FixedPoint = FixedPoint::from(0);
     loop {
-        
         // trigger transfer of front buffer data to the pio fifo
         // but don't await the returned future, yet
         let dma_future = i2s.write(front_buffer);
-        let fade_target_high;
-        let fade_target_low;
+        let gain_high;
+        let gain_low;
         // fade in audio when GPIO 0 pin is shorted to GND
         // let fade_target = if fade.is_low() { i32::MAX } else { 0 };
         let main_val = SHARED_HIGH_DETECT.load(Ordering::Relaxed);
         let low_val = SHARED_LOW_DETECT.load(Ordering::Relaxed);
-        
-        if main_val < 3000{
-            
-            let a = i32::MAX as f64;
+        let audio_gain = FixedPoint::from(AUDIO_VOLUME as i32);
+
+        static MAIN_LOW_BOUND: i32 = 100;
+        static MAIN_HIGH_BOUND: i32 = 1000;
+        if main_val < MAIN_HIGH_BOUND {
+            // let a = i32::MAX as f64;
             // fade_target = (((5000-main_val) as f64/5000.0)*a) as i32;
-            fade_target_high = (FixedPoint::from(((3000.0-(main_val as f64)))/(3000.0))).raw();
+            gain_high = (FixedPoint::from(MAIN_HIGH_BOUND - main_val)
+                / (MAIN_HIGH_BOUND - MAIN_LOW_BOUND))
+                .min(FixedPoint::from(1))
+                .max(FixedPoint::from(0));
             // fade_target = i32::MAX;
+        } else {
+            gain_high = FixedPoint::from(0);
         }
-        else{
-            fade_target_high = 0;
-        }
-        if low_val < 3000{
-            
-            let a = i32::MAX as f64;
+        static FLOOR_LOW_BOUND: i32 = 100;
+        static FLOOR_HIGH_BOUND: i32 = 1000;
+        if low_val < FLOOR_HIGH_BOUND {
+            // let a = i32::MAX as f64;
             // fade_target = (((5000-main_val) as f64/5000.0)*a) as i32;
-            fade_target_low = (FixedPoint::from(((3000.0-(low_val as f64)))/(3000.0))).raw();
+            // log::info!("AAA ({FLOOR_HIGH_BOUND}- {low_val}) = ({}), / {FLOOR_HIGH_BOUND}", f64::from(FixedPoint::from(FLOOR_HIGH_BOUND-low_val)/3000));
+            gain_low = (FixedPoint::from(FLOOR_HIGH_BOUND - low_val)
+                / (FLOOR_HIGH_BOUND - FLOOR_LOW_BOUND))
+                .min(FixedPoint::from(1))
+                .max(FixedPoint::from(0));
+
             // fade_target = i32::MAX;
+        } else {
+            gain_low = FixedPoint::from(0);
         }
-        else{
-            fade_target_low = 0;
-        }
+        log::info!(
+            "Gain low/high: {}/{}",
+            f64::from(gain_low),
+            f64::from(gain_high)
+        );
         // fade_target = FixedPoint::from(value)
         // fill back buffer with fresh audio samples before awaiting the dma future
-        
+
+        // static SIN_FREQUENCY_HIGH: u32 = 1200;
+        // static SIN_FREQUENCY_HIGH_SAMPLES_PER_CYCLE: u32 = I2S_SAMPLE_RATE / SIN_FREQUENCY_HIGH;
+        // let add_amt_low = FixedPoint::from(360) / SIN_FREQUENCY_HIGH_SAMPLES_PER_CYCLE as i32;
+        // static SIN_FREQUENCY_LOW: u32 = 800;
+        // static SIN_FREQUENCY_LOW_SAMPLES_PER_CYCLE: u32 = I2S_SAMPLE_RATE / SIN_FREQUENCY_LOW;
+        // let add_amt_low = FixedPoint::from(360) / SIN_FREQUENCY_LOW_SAMPLES_PER_CYCLE as i32;
+
+        // log::info!("Add amount low: {}", f64::from(ADD_AMOUNT_LOW));
+        // log::info!("Add amount high: {}", f64::from(ADD_AMOUNT_HIGH));
+        // static SIN_TICS_2 =
+        // log::info!("{main_val}");
         for s in back_buffer.iter_mut() {
             // fpsin()
-            
+
             // exponential approach of fade_value => fade_target
-            fade_value += (fade_target_high - fade_value);
+            // fade_value += (fade_target_high - ADD_AMOUNT_LOW);
             // generate triangle wave with amplitude and frequency based on fade value
             // was 22
-            phase_high = (phase_high +5)%(360*4);
-            phase_low = (phase_low + 3)%(360*4);
-            let sin_sample_high = (fpsin(FixedPoint::from(phase_high)/4)*FixedPoint::raw_from(fade_target_high)).raw().abs();
-            let sin_sample_low = (fpsin(FixedPoint::from(phase_low)/4)*FixedPoint::raw_from(fade_target_low)).raw().abs();
+            // phase_high = (phase_high + add_amt_low) % FixedPoint::from(360);
+            // phase_low = (phase_low + add_amt_high) % FixedPoint::from(360);
+            let sin_sample_high = (wave_main.tick() * gain_high * audio_gain).as_raw_audio();
+            let sin_sample_low = (wave_floor.tick() * gain_low * audio_gain).as_raw_audio();
+            // log::info!("{} {} {}", fade_target_high, f64::from(phase_high), sin_sample_high);
+            // Timer::after_millis(1).await;
             // let sin_sample()
             // log::info!("{sin_sample}");
             // let triangle_sample = (phase as i16 as i32).abs() - 16384;
             // FixedPoint::from(sin_sample)
-            let sample = 0;
-            let sample = ((sin_sample_high >> 2) + (sin_sample_low>>2));
+            // let sample: u16 = 0;
+            let sample = (sin_sample_high) + (sin_sample_low);
             // duplicate mono sample into lower and upper half of dma word
-            *s = (sample as u16 as u32) * 0x10001;
+            *s = (sample as u32) * 0x10001;
         }
 
         // now await the dma future. once the dma finishes, the next buffer needs to be queued
@@ -482,7 +516,7 @@ async fn i2c_task_a(i2c_bus: &'static I2cBus, pin: Output<'static>) {
     if r.is_err() {
         panic_wait("Failed to write config to sensor").await;
     }
-    
+
     // let r = sensor.set_addr().await;
     // if r.is_err() {
     //     panic_wait("Failed to set addr").await;
@@ -557,60 +591,70 @@ async fn i2c_task_a(i2c_bus: &'static I2cBus, pin: Output<'static>) {
             //         log::info!("{:?}", p.to_point());
             //     }
             // }
+
             let mut points = [const { None }; 36];
             for i in 0..18 {
                 if let Some(d) = datas[i] {
                     points[i] = Some(d.to_point(&sens))
                 }
             }
-            log::info!("");
-            log::info!("Data group: ");
-            log::info!("Floor");
-            for s in points.iter().flatten() {
-                // //     // log::info!("{s:?}");
-                // //     // Timer::after_millis(1).await;
-                // //     // s.print().await;
-                // //     Timer::after_millis(1).await;
-                let dets = floor_da.severity_from_points(&[Some(*s)]);
-                if let Some(d) = dets{
-                    log::info!("{d:?}")
+            {
+                let val: embassy_sync::mutex::MutexGuard<
+                    '_,
+                    ThreadModeRawMutex,
+                    RefCell<[Option<Point3D>; 64]>,
+                > = SHARED_POINTS.lock().await;
+                let mut b = val.borrow_mut();
+                for i in 0..36 {
+                    if let Some(p) = points[i] {
+                        *b.each_mut()[i] = Some(p);
+                    } else {
+                        *b.each_mut()[i] = None;
+                    }
                 }
-                else{
-                    log::info!("None");
-                }
-                // //     // panic_wait("msg").await;
             }
-            log::info!("\nMain");
-            for s in points.iter().flatten() {
-                // //     // log::info!("{s:?}");
-                // //     // Timer::after_millis(1).await;
-                // //     // s.print().await;
-                // //     Timer::after_millis(1).await;
-                let dets = main_da.severity_from_points(&[Some(*s)]);
-                if let Some(d) = dets{
-                    log::info!("{d:?}");
-                }
-                else{
-                    log::info!("None");
-                }
-                // log::info!("{dets:?}");
-                // //     // panic_wait("msg").await;
-            }
+            // log::info!("");
+            // log::info!("Data group: ");
+            // log::info!("Floor");
+            // for s in points.iter().flatten() {
+            //     // //     // log::info!("{s:?}");
+            //     // //     // Timer::after_millis(1).await;
+            //     // //     // s.print().await;
+            //     // //     Timer::after_millis(1).await;
+            //     let dets = floor_da.severity_from_points(&[Some(*s)]);
+            //     if let Some(d) = dets {
+            //         log::info!("{d:?}")
+            //     } else {
+            //         log::info!("None");
+            //     }
+            //     // //     // panic_wait("msg").await;
+            // }
+            // log::info!("\nMain");
+            // for s in points.iter().flatten() {
+            //     // //     // log::info!("{s:?}");
+            //     // //     // Timer::after_millis(1).await;
+            //     // //     // s.print().await;
+            //     // //     Timer::after_millis(1).await;
+            //     let dets = main_da.severity_from_points(&[Some(*s)]);
+            //     if let Some(d) = dets {
+            //         log::info!("{d:?}");
+            //     } else {
+            //         log::info!("None");
+            //     }
+            //     // log::info!("{dets:?}");
+            //     // //     // panic_wait("msg").await;
+            // }
 
             let dets = floor_da.severity_from_points(&points);
-            if let Some(s) = dets{
+            if let Some(s) = dets {
                 SHARED_LOW_DETECT.store(s.range, Ordering::Relaxed);
-            }
-            else{
+            } else {
                 SHARED_LOW_DETECT.store(10000, Ordering::Relaxed);
             }
             let dets = main_da.severity_from_points(&points);
-            if let Some(s) = dets{
+            if let Some(s) = dets {
                 SHARED_HIGH_DETECT.store(s.range, Ordering::Relaxed);
-                
-            }
-            else{
-
+            } else {
                 SHARED_HIGH_DETECT.store(10000, Ordering::Relaxed);
             }
             // log::info!("");
