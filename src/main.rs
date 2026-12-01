@@ -8,9 +8,7 @@ use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicI32, Ordering};
 
 use bat_device::config::{
-    ENABLE_HCSR04, ENABLE_I2S, ENABLE_LED_BLINK, ENABLE_START_WAIT, ENABLE_TEMP_SENSOR_HCSR04,
-    ENABLE_TEST_FPSIN, ENABLE_TMF8821, ENABLE_USB_LOGGING, ENABLE_WATCHDOG_PANIC, FIXED_POINT_TEST,
-    I2C0_FREQ, LOOP_SPAD_MAPS, USB_LOG_SIZE,
+    AUDIO_BUFFER_SIZE, ENABLE_HCSR04, ENABLE_I2S, ENABLE_LED_BLINK, ENABLE_START_WAIT, ENABLE_TEMP_SENSOR_HCSR04, ENABLE_TEST_FPSIN, ENABLE_TMF8821, ENABLE_USB_LOGGING, ENABLE_WATCHDOG_PANIC, FIXED_POINT_TEST, I2C0_FREQ, LOOP_SPAD_MAPS, USB_LOG_SIZE,
 };
 use bat_device::core::math::FixedPoint;
 use bat_device::core::utils::panic_wait;
@@ -186,7 +184,9 @@ async fn main(spawner: Spawner) {
     }
     if ENABLE_I2S {
         // PIO I2s Audio
-        const SAMPLE_RATE: u32 = 44100;
+        // const SAMPLE_RATE: u32 = 44100;
+
+        const SAMPLE_RATE: u32 =  96000;
         const BIT_DEPTH: u32 = 16;
         let Pio {
             mut common, sm0, ..
@@ -339,10 +339,10 @@ async fn hcsr04_task(trigger_pin: Output<'static>, echo_pin: Input<'static>) {
 async fn i2s_task_a(mut i2s: PioI2sOut<'static, PIO0, 0>, fade: Input<'static>) {
     i2s.start();
 
-    const BUFFER_SIZE: usize = 200;
-    static DMA_BUFFER: StaticCell<[u32; BUFFER_SIZE * 2]> = StaticCell::new();
-    let dma_buffer = DMA_BUFFER.init_with(|| [0u32; BUFFER_SIZE * 2]);
-    let (mut back_buffer, mut front_buffer) = dma_buffer.split_at_mut(BUFFER_SIZE);
+    // const BUFFER_SIZE: usize = AUDIO_BUFFER_SIZE;
+    static DMA_BUFFER: StaticCell<[u32; AUDIO_BUFFER_SIZE * 2]> = StaticCell::new();
+    let dma_buffer = DMA_BUFFER.init_with(|| [0u32; AUDIO_BUFFER_SIZE * 2]);
+    let (mut back_buffer, mut front_buffer) = dma_buffer.split_at_mut(AUDIO_BUFFER_SIZE);
 
     let mut fade_value: i32 = 0;
     let mut phase_high: i32 = 0;
@@ -390,11 +390,10 @@ async fn i2s_task_a(mut i2s: PioI2sOut<'static, PIO0, 0>, fade: Input<'static>) 
             fade_value += (fade_target_high - fade_value);
             // generate triangle wave with amplitude and frequency based on fade value
             // was 22
-
-            phase_high = (phase_high + 5)%360;
-            phase_low = (phase_low + 3)%360;
-            let sin_sample_high = (fpsin(FixedPoint::from(phase_high))*FixedPoint::raw_from(fade_target_high)).raw().abs();
-            let sin_sample_low = (fpsin(FixedPoint::from(phase_low))*FixedPoint::raw_from(fade_target_low)).raw().abs();
+            phase_high = (phase_high +5)%(360*4);
+            phase_low = (phase_low + 3)%(360*4);
+            let sin_sample_high = (fpsin(FixedPoint::from(phase_high)/4)*FixedPoint::raw_from(fade_target_high)).raw().abs();
+            let sin_sample_low = (fpsin(FixedPoint::from(phase_low)/4)*FixedPoint::raw_from(fade_target_low)).raw().abs();
             // let sin_sample()
             // log::info!("{sin_sample}");
             // let triangle_sample = (phase as i16 as i32).abs() - 16384;
@@ -483,6 +482,7 @@ async fn i2c_task_a(i2c_bus: &'static I2cBus, pin: Output<'static>) {
     if r.is_err() {
         panic_wait("Failed to write config to sensor").await;
     }
+    
     // let r = sensor.set_addr().await;
     // if r.is_err() {
     //     panic_wait("Failed to set addr").await;
@@ -536,9 +536,13 @@ async fn i2c_task_a(i2c_bus: &'static I2cBus, pin: Output<'static>) {
         error: true,
     };
     Timer::after_millis(1).await;
+    let r = sensor.start_measurements().await;
+    if r.is_err() {
+        panic_wait("Failed to start measurements").await;
+    }
     loop {
         // log::info!("AAAAAAAAAA");
-        let res = sensor.single_measurement().await;
+        let res = sensor.wait_for_measurement().await;
         // log::info!("Took single measurement");
         // Timer::after_millis(1).await;
         if let Ok(res) = res {

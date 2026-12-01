@@ -32,7 +32,9 @@ pub const ENABLE_TEMP_SENSOR_HCSR04: bool = true;
 
 // Enables a 3 second wait on startup to allow
 // usb serial to connect before running further.
-pub const ENABLE_START_WAIT: bool = false;
+pub const ENABLE_START_WAIT: bool = true;
+
+pub const AUDIO_BUFFER_SIZE: usize = 2048;
 
 pub const USB_LOG_SIZE: usize = 2048;
 

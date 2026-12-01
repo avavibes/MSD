@@ -471,15 +471,18 @@ where
     /// When measurement is enabled, wait for one and then return it.
     pub async fn wait_for_measurement(&mut self) -> Result<Measurement, Error<I2C::Error>> {
         let now = Instant::now();
-        const MAX_MEASUREMENT_WAIT: u64 = 100;
+        const MAX_MEASUREMENT_WAIT: u64 = 1000;
         loop {
             if now.elapsed().as_millis() > MAX_MEASUREMENT_WAIT {
+
+                log::info!("Failed to ack 1");
                 return Err(Error::NoAck);
             }
             let interrupts = self.read_reg(TMF882X_REG_INT_STATUS).await?;
             if (interrupts & 0x02) != 0 {
                 break;
             }
+            self.delay.delay_ms(1).await;
         }
         let mut measurement_data: [u8; _] = [0; TMF882X_MEASUREMENT_SIZE];
         self.write_reg(TMF882X_REG_INT_STATUS, 0x02).await?;
@@ -487,12 +490,14 @@ where
             .await?;
         let res = self.read_reg(TMF882X_REG_MEASURE_STATUS).await?;
         if res != 0x00 {
+            log::info!("Failed to ack 2");
             return Err(Error::NoAck);
         }
         let mes = Measurement::from_data(&measurement_data, self.config.spad);
         match mes {
             Some(s) => Ok(s),
-            None => Err(Error::ParseError),
+            None => {
+            log::info!("Parse");Err(Error::ParseError)},
         }
     }
     /// Read the specified register
