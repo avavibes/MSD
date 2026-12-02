@@ -347,7 +347,7 @@ async fn i2s_task_a(mut i2s: PioI2sOut<'static, PIO0, 0>) {
     static DMA_BUFFER: StaticCell<[u32; AUDIO_BUFFER_SIZE * 2]> = StaticCell::new();
     let dma_buffer = DMA_BUFFER.init_with(|| [0u32; AUDIO_BUFFER_SIZE * 2]);
     let (mut back_buffer, mut front_buffer) = dma_buffer.split_at_mut(AUDIO_BUFFER_SIZE);
-    let mut wave_main = AudioWave::new(1200);
+    let mut wave_main = AudioWave::new(1000);
     let mut wave_floor = AudioWave::new(800);
     loop {
         // trigger transfer of front buffer data to the pio fifo
@@ -359,7 +359,7 @@ async fn i2s_task_a(mut i2s: PioI2sOut<'static, PIO0, 0>) {
         let audio_gain = FixedPoint::from(AUDIO_VOLUME as i32);
 
         static MAIN_LOW_BOUND: i32 = 100;
-        static MAIN_HIGH_BOUND: i32 = 1000;
+        static MAIN_HIGH_BOUND: i32 = 3000;
         let gain_high = if main_val < MAIN_HIGH_BOUND {
             (FixedPoint::from(MAIN_HIGH_BOUND - main_val) / (MAIN_HIGH_BOUND - MAIN_LOW_BOUND))
                 .min(FixedPoint::from(1))
@@ -368,7 +368,7 @@ async fn i2s_task_a(mut i2s: PioI2sOut<'static, PIO0, 0>) {
             FixedPoint::from(0)
         };
         static FLOOR_LOW_BOUND: i32 = 100;
-        static FLOOR_HIGH_BOUND: i32 = 1000;
+        static FLOOR_HIGH_BOUND: i32 = 3000;
         let gain_low = if low_val < FLOOR_HIGH_BOUND {
             (FixedPoint::from(FLOOR_HIGH_BOUND - low_val) / (FLOOR_HIGH_BOUND - FLOOR_LOW_BOUND))
                 .min(FixedPoint::from(1))
@@ -378,11 +378,11 @@ async fn i2s_task_a(mut i2s: PioI2sOut<'static, PIO0, 0>) {
         } else {
             FixedPoint::from(0)
         };
-        // log::info!(
-        //     "Gain low/high: {}/{}",
-        //     f64::from(gain_low),
-        //     f64::from(gain_high)
-        // );
+        log::info!(
+            "Gain low/high: {}/{}",
+            f64::from(gain_low),
+            f64::from(gain_high)
+        );
 
         // fill back buffer with fresh audio samples before awaiting the dma future
 
@@ -391,7 +391,7 @@ async fn i2s_task_a(mut i2s: PioI2sOut<'static, PIO0, 0>) {
             let sin_sample_low = (wave_floor.tick() * gain_low * audio_gain).as_raw_audio();
             let sample = (sin_sample_high >> 4) + (sin_sample_low >> 4);
             // duplicate mono sample into lower and upper half of dma word
-            *s = (sample as u32) * 0x10001;
+            *s = (sample as u32) * 0x00010001;
         }
 
         // now await the dma future. once the dma finishes, the next buffer needs to be queued
